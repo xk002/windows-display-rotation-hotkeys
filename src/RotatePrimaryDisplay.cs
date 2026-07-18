@@ -29,6 +29,10 @@ internal sealed class RotationHotkeyForm : Form
     private const uint VkRight = 0x27;
     private const uint VkDown = 0x28;
     private readonly Label statusLabel;
+    private readonly NotifyIcon trayIcon;
+    private bool exiting;
+    private bool hotkeysRegistered;
+    private bool trayHintShown;
 
     public RotationHotkeyForm()
     {
@@ -38,6 +42,25 @@ internal sealed class RotationHotkeyForm : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = true;
+
+        var trayMenu = new ContextMenuStrip();
+        var showMenuItem = new ToolStripMenuItem("\u663e\u793a\u7a97\u53e3");
+        var exitMenuItem = new ToolStripMenuItem("\u5b8c\u5168\u9000\u51fa");
+        showMenuItem.Font = new Font(showMenuItem.Font, FontStyle.Bold);
+        showMenuItem.Click += delegate { RestoreFromTray(); };
+        exitMenuItem.Click += delegate { ExitApplication(); };
+        trayMenu.Items.Add(showMenuItem);
+        trayMenu.Items.Add(new ToolStripSeparator());
+        trayMenu.Items.Add(exitMenuItem);
+
+        trayIcon = new NotifyIcon
+        {
+            ContextMenuStrip = trayMenu,
+            Icon = SystemIcons.Application,
+            Text = "\u5c4f\u5e55\u65cb\u8f6c\u5feb\u6377\u952e\uff08\u8fd0\u884c\u4e2d\uff09",
+            Visible = true
+        };
+        trayIcon.DoubleClick += delegate { RestoreFromTray(); };
 
         var title = new Label
         {
@@ -71,9 +94,9 @@ internal sealed class RotationHotkeyForm : Form
         {
             Location = new Point(270, 195),
             Size = new Size(135, 32),
-            Text = "\u5173\u95ed\u5e76\u7981\u7528\u5feb\u6377\u952e"
+            Text = "\u9690\u85cf\u5230\u7cfb\u7edf\u6258\u76d8"
         };
-        exitButton.Click += delegate { Close(); };
+        exitButton.Click += delegate { HideToTray(true); };
         Controls.Add(title);
         Controls.Add(instructions);
         Controls.Add(statusLabel);
@@ -83,6 +106,8 @@ internal sealed class RotationHotkeyForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        if (hotkeysRegistered) return;
+
         uint modifiers = ModAlt | ModControl | ModNoRepeat;
         bool success =
             NativeMethods.RegisterHotKey(Handle, HotkeyLandscape, modifiers, VkUp) &&
@@ -99,17 +124,43 @@ internal sealed class RotationHotkeyForm : Form
                 "\u65e0\u6cd5\u542f\u7528\u5feb\u6377\u952e",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
+            exiting = true;
+            trayIcon.Visible = false;
             Close();
             return;
         }
 
-        statusLabel.Text = "\u5feb\u6377\u952e\u5df2\u542f\u7528\u3002\u5173\u95ed\u672c\u7a97\u53e3\u540e\u7acb\u5373\u5931\u6548\u3002";
+        hotkeysRegistered = true;
+        statusLabel.Text = "\u5feb\u6377\u952e\u5df2\u542f\u7528\u3002\u5173\u95ed\u7a97\u53e3\u540e\u4f1a\u7ee7\u7eed\u5728\u7cfb\u7edf\u6258\u76d8\u8fd0\u884c\u3002";
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!exiting && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            HideToTray(true);
+            return;
+        }
+
+        base.OnFormClosing(e);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         UnregisterHotkeys();
+        trayIcon.Visible = false;
+        trayIcon.Dispose();
         base.OnFormClosed(e);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (WindowState == FormWindowState.Minimized)
+        {
+            HideToTray(false);
+        }
     }
 
     protected override void WndProc(ref Message message)
@@ -130,11 +181,41 @@ internal sealed class RotationHotkeyForm : Form
 
             int result = DisplayRotation.SetPrimaryOrientation(target);
             statusLabel.Text = result == 0
-                ? "\u65b9\u5411\u5207\u6362\u6210\u529f\u3002\u5173\u95ed\u672c\u7a97\u53e3\u540e\u5feb\u6377\u952e\u7acb\u5373\u5931\u6548\u3002"
+                ? "\u65b9\u5411\u5207\u6362\u6210\u529f\u3002\u5feb\u6377\u952e\u4ecd\u5728\u8fd0\u884c\uff0c\u53ef\u5728\u7cfb\u7edf\u6258\u76d8\u5b8c\u5168\u9000\u51fa\u3002"
                 : "\u65b9\u5411\u5207\u6362\u5931\u8d25\uff0cWindows \u8fd4\u56de\u4ee3\u7801\uff1a" + result;
             return;
         }
         base.WndProc(ref message);
+    }
+
+    private void HideToTray(bool showHint)
+    {
+        Hide();
+        ShowInTaskbar = false;
+
+        if (showHint && !trayHintShown)
+        {
+            trayHintShown = true;
+            trayIcon.BalloonTipTitle = "\u5c4f\u5e55\u65cb\u8f6c\u5feb\u6377\u952e";
+            trayIcon.BalloonTipText = "\u7a0b\u5e8f\u4ecd\u5728\u8fd0\u884c\u3002\u53f3\u952e\u6258\u76d8\u56fe\u6807\u53ef\u5b8c\u5168\u9000\u51fa\u3002";
+            trayIcon.ShowBalloonTip(3000);
+        }
+    }
+
+    private void RestoreFromTray()
+    {
+        ShowInTaskbar = true;
+        Show();
+        WindowState = FormWindowState.Normal;
+        Activate();
+        BringToFront();
+    }
+
+    private void ExitApplication()
+    {
+        exiting = true;
+        trayIcon.Visible = false;
+        Close();
     }
 
     private void UnregisterHotkeys()
@@ -143,6 +224,7 @@ internal sealed class RotationHotkeyForm : Form
         NativeMethods.UnregisterHotKey(Handle, HotkeyPortrait);
         NativeMethods.UnregisterHotKey(Handle, HotkeyLandscapeFlipped);
         NativeMethods.UnregisterHotKey(Handle, HotkeyPortraitFlipped);
+        hotkeysRegistered = false;
     }
 
     private static class NativeMethods
